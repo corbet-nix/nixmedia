@@ -8,19 +8,48 @@
 # touching lib/media.nix, the way it was actually done to build this catalogue in the first
 # place, against a CachyOS host's pacman and a pinned nixpkgs rev).
 #
+# The arch name lists verified below are derived at run time from lib/media.nix
+# (partitioned by each entry's `aur` flag, default false), so this script cannot
+# drift from the catalogue: re-running it after touching lib/media.nix always
+# checks exactly the names the catalogue now declares.
+#
 # Usage: ./experiments/verify-package-names.sh [nixpkgs-rev]
 #   Defaults to the nixpkgs rev that was pinned when this catalogue was built.
 set -euo pipefail
 rev="${1:-1d4e0f865d68258aada31e68e6d79c8c463f3b34}"
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
-# Every arch name in lib/media.nix that is NOT marked aur = true.
-official_names=(vlc shortwave gst-plugins-base gst-plugins-good gst-plugins-bad gst-plugins-ugly gst-libav gst-plugin-pipewire vlc-plugins-all libdvdcss handbrake easytag)
-# Every arch name that IS marked aur = true — pacman -Si cannot see these at all; they are
-# checked against the AUR's own RPC instead. Empty today — vlc is an official-repo package on
-# both platforms — but the loop below stays in place for whatever graphical entry arrives next
-# (an image viewer, a comics reader) that turns out not to be.
-aur_names=()
+# Derive the arch name lists from lib/media.nix by Nix evaluation (the same
+# `import ../lib/media.nix { }` shape flake.nix exposes as `lib.catalogue`),
+# partitioned by each entry's `aur` flag (default false when absent): official
+# names are checked with `pacman -Si` below; AUR names, which pacman -Si cannot
+# see at all, are checked against the AUR's own RPC instead.
+if ! command -v jq >/dev/null 2>&1; then
+  echo "error: jq is required to derive the package lists from lib/media.nix; install jq and re-run" >&2
+  exit 1
+fi
+catalogue_lists="$(nix eval --json --impure --expr '
+  let cat = import ./lib/media.nix { };
+      all = builtins.concatLists (map builtins.attrValues
+              [ cat.players cat.plugins cat.transcode cat.library ]);
+  in {
+    official = builtins.map (e: e.arch) (builtins.filter (e: !(e.aur or false)) all);
+    aur      = builtins.map (e: e.arch) (builtins.filter (e: e.aur or false) all);
+  }')" || {
+  echo "error: failed to evaluate lib/media.nix while deriving the package lists; see the nix error above" >&2
+  exit 1
+}
+if [[ -z "$catalogue_lists" ]] \
+  || ! jq -e '(.official | type == "array") and (.aur | type == "array")' >/dev/null <<<"$catalogue_lists"; then
+  echo "error: evaluating lib/media.nix produced no package lists; refusing to verify an empty list" >&2
+  exit 1
+fi
+mapfile -t official_names < <(jq -r '.official[]' <<<"$catalogue_lists")
+mapfile -t aur_names < <(jq -r '.aur[]' <<<"$catalogue_lists")
+if [[ ${#official_names[@]} -eq 0 && ${#aur_names[@]} -eq 0 ]]; then
+  echo "error: lib/media.nix produced no arch names; refusing to verify an empty list" >&2
+  exit 1
+fi
 
 echo "== Arch official repos (pacman -Si) =="
 official_status=0
