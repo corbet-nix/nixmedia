@@ -48,8 +48,11 @@
         catalogue-eval = import ./checks/catalogue-eval.nix {
           pkgs = nixpkgs.legacyPackages.${system};
         };
+        backends-eval = import ./checks/backends-eval.nix {
+          pkgs = nixpkgs.legacyPackages.${system};
+        };
       });
 
-      formatter = forAllSystems (system: nixpkgs.legacyPackages.${system}.nixfmt-rfc-style);
+      formatter = forAllSystems (system: nixpkgs.legacyPackages.${system}.nixfmt);
     };
 }

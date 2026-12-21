@@ -31,14 +31,16 @@ The exported modules take `pkgs` from whichever evaluation composes them. The `n
 
 | Output | Points to |
 |---|---|
-| `nixosModules.nixmedia`, `nixosModules.default`, `nixosModules.install` | `modules/nixos.nix` |
+| `nixosModules.nixmedia` | `modules/nixmedia.nix` (platform-neutral policy only) |
+| `nixosModules.default`, `nixosModules.install` | `modules/nixos.nix` (NixOS backend) |
 | `homeManagerModules.nixmedia`, `homeManagerModules.default`, `homeManagerModules.install` | `home/nixmedia.nix` |
 | `systemManagerModules.nixmedia`, `systemManagerModules.default`, `systemManagerModules.install` | `modules/arch.nix` |
 | `lib.catalogue` | `import ./lib/media.nix { }` (the catalogue attribute set) |
 | `checks.<system>.catalogue-eval` | `checks/catalogue-eval.nix`, for `x86_64-linux` and `aarch64-linux` |
-| `formatter.<system>` | `nixfmt-rfc-style` |
+| `checks.<system>.backends-eval` | `checks/backends-eval.nix`, for `x86_64-linux` and `aarch64-linux` |
+| `formatter.<system>` | `nixfmt` |
 
-The `nixmedia`, `default` and `install` aliases of each module set point at the same file.
+For `homeManagerModules` and `systemManagerModules`, the `nixmedia`, `default`, and `install` aliases all point at their backend file. For `nixosModules`, `nixosModules.nixmedia` exposes the platform-neutral policy module (`modules/nixmedia.nix`), while `nixosModules.default` and `nixosModules.install` expose the installing NixOS backend (`modules/nixos.nix`).
 
 ## Options
 
@@ -176,6 +178,29 @@ The assertions cover:
 If every assertion passes the check returns `pkgs.emptyFile`; otherwise it throws with the list of
 failing assertion names.
 
+### `checks.<system>.backends-eval`
+
+Defined in `checks/backends-eval.nix` and exposed for `x86_64-linux` and `aarch64-linux`. It
+evaluates all three exported backend modules with `lib.evalModules` and verifies attribute
+resolution against the flake's locked `nixpkgs` without building packages.
+
+The assertions cover:
+
+- NixOS (`modules/nixos.nix`) and Home Manager (`home/nixmedia.nix`) backends install nothing and
+  emit no warnings for an empty selection;
+- a full selection against a synthetic `pkgs` fixture installs all 10 unique non-`null` packages
+  and emits one warning naming both unavailable-on-NixOS entries (`gst-plugin-pipewire` and
+  `vlc-plugins-all`);
+- stale-mapping `builtins.tryEval` handling skips a throwing attribute (`vlc`), installs the
+  remaining valid selection (`shortwave`), and emits a stale-mapping warning naming `vlc`;
+- the Arch / system-manager backend (`modules/arch.nix`) publishes all 12 pacman package names, an
+  empty `aurPackages` list, and both `unavailableOnNixos` entries;
+- all 10 non-`null` entries in `lib/media.nix` resolve against the flake's locked `nixpkgs` with
+  only the single unavailable-on-NixOS warning and zero stale-mapping warnings.
+
+If every assertion passes the check returns `pkgs.emptyFile`; otherwise it throws with the list of
+failing assertion names.
+
 ### Manual verification tools
 
 These live in `experiments/` and are not wired into `nix flake check`:
@@ -202,6 +227,7 @@ selects `all-systems`.
 | `home/nixmedia.nix` | Home Manager backend. |
 | `modules/arch.nix` | Arch / system-manager backend. |
 | `checks/catalogue-eval.nix` | The `nix flake check`-wired module-evaluation check. |
+| `checks/backends-eval.nix` | The `nix flake check`-wired backend and locked-nixpkgs evaluation check. |
 | `experiments/validate-nixpkgs-names.nix` | Force-evaluation check for every catalogued nixpkgs name. |
 | `experiments/verify-package-names.sh` | Full Arch, AUR and nixpkgs name verification script. |
 | `.ci/` | Check selection (`ccid.toml`, `jobs.json`) and the cached CI runner (`run-cached.sh`). |
